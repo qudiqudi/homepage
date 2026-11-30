@@ -5,6 +5,12 @@ on:
     branches:
       - latest
   workflow_dispatch:
+  # Pushes by the sync workflow use GITHUB_TOKEN and do not fire "push",
+  # so build after each successful sync instead.
+  workflow_run:
+    workflows: ["Sync with Upstream Homepage"]
+    types: [completed]
+    branches: [latest]
 
 env:
   REGISTRY: ghcr.io
@@ -12,6 +18,7 @@ env:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
