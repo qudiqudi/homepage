@@ -13,7 +13,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: latest
           fetch-depth: 0
@@ -27,14 +27,18 @@ jobs:
       - name: Add upstream remote
         run: |
           git remote add upstream https://github.com/gethomepage/homepage.git || true
-          git fetch upstream
+          git fetch --no-tags upstream dev
 
       - name: Merge upstream changes
-        id: merge
         run: |
           BEFORE_MERGE=$(git rev-parse HEAD)
 
-          if ! git merge upstream/dev --no-edit; then
+          # pnpm rejects packages that are less than 24 hours old. Merge only
+          # commits of that age, so the lockfile passes the check.
+          TARGET=$(git rev-list -1 --first-parent --before="24 hours ago" upstream/dev)
+          echo "Merge target: $(git log -1 --format='%h %cI %s' "$TARGET")"
+
+          if ! git merge "$TARGET" --no-edit -m "Merge upstream/dev ($(git rev-parse --short "$TARGET")) into latest"; then
             CONFLICTED_FILES=$(git diff --name-only --diff-filter=U)
 
             echo "$CONFLICTED_FILES" | grep -E "^README.md$|^.github/workflows/" | while read -r file; do
@@ -50,7 +54,7 @@ jobs:
 
             if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
               echo "Other conflicts detected beyond README.md and workflows"
-              echo "merge_conflict=true" >> $GITHUB_OUTPUT
+              echo "::error title=Upstream sync conflict::Merge upstream/dev into latest by hand, then push. Files: $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
               exit 1
             fi
 
@@ -76,19 +80,5 @@ jobs:
           fi
 
       - name: Push changes
-        if: steps.merge.outcome == 'success'
         run: |
           git push origin latest
-
-      - name: Create issue on conflict
-        if: steps.merge.outcome == 'failure'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: 'Upstream sync conflict detected',
-              body: 'The automated sync from gethomepage/homepage encountered merge conflicts. Manual resolution required.\n\nRun locally:\n```bash\ngit fetch upstream\ngit merge upstream/dev\n# Resolve conflicts\ngit push origin latest\n```',
-              labels: ['sync-conflict']
-            })
